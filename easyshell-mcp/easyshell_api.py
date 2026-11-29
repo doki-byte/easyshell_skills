@@ -13,7 +13,26 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-API_PREFIX = "/prod-api/api"
+API_PREFIX = os.environ.get("EASYSHELL_API_PREFIX", "/prod-api/api").rstrip("/")
+
+# 平台同源反代走 HTTPS（自签），MCP 侧允许关掉证书校验：EASYSHELL_INSECURE_TLS=1
+_INSECURE = os.environ.get("EASYSHELL_INSECURE_TLS", "").strip().lower() in ("1", "true", "yes", "on")
+
+# 共享 httpx.AsyncClient：MCP 一次会话会连发十几个 API，每次新建 client 等于每次都重新
+# 建连（走 https 还要重新握手）。这里复用同一个连接池（keep-alive），并且不把 client 关掉。
+_shared_client = None
+
+
+def _client() -> "httpx.AsyncClient":
+    global _shared_client
+    if _shared_client is None:
+        _shared_client = httpx.AsyncClient(
+            timeout=60.0,
+            verify=not _INSECURE,
+            limits=httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=90.0),
+            follow_redirects=True,
+        )
+    return _shared_client
 AES_KEY_LEN = 32
 GCM_IV_LEN = 12
 
@@ -35,12 +54,17 @@ class EasyShellAPI:
         token: Optional[str] = None,
         basic_auth: Optional[str] = None,
         timeout: float = 60.0,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.basic_auth = basic_auth
         self.timeout = timeout
+        self.username = username
+        self.password = password
         self._public_key = None
+        self._login_lock = None
 
     @property
     def api_root(self) -> str:
@@ -55,8 +79,10 @@ class EasyShellAPI:
         return headers
 
     async def fetch_public_key(self) -> None:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.get(f"{self.api_root}/crypto/public-key")
+        # 控制台开了 HTTP Basic 时，公钥端点也要带凭据，否则 401（2026-11 实测）。
+        client = _client()
+        if True:
+            r = await client.get(f"{self.api_root}/crypto/public-key", headers=self._auth_headers())
             r.raise_for_status()
             data = r.json()
         pem = (data.get("data") or {}).get("public_key", "").strip()
@@ -126,6 +152,27 @@ class EasyShellAPI:
             return json.loads(plain.decode("utf-8"))
         return resp_json
 
+
+    async def ensure_auth(self) -> None:
+        """没有 token 就用配置的账号密码登录一次（自动刷新，不再需要人工贴 JWT）。"""
+        if self.token:
+            return
+        if not (self.username and self.password):
+            return
+        import asyncio as _asyncio
+
+        if self._login_lock is None:
+            self._login_lock = _asyncio.Lock()
+        async with self._login_lock:
+            if self.token:
+                return
+            self.token = await self.login(self.username, self.password)
+
+    async def refresh_auth(self) -> None:
+        """强制重登（服务端返回 401 时调用）。"""
+        self.token = None
+        await self.ensure_auth()
+
     async def login(self, username: str, password: str) -> str:
         await self.ensure_public_key()
         body = {"username": username, "password": password}
@@ -133,7 +180,8 @@ class EasyShellAPI:
         headers = {"Content-Type": "application/json"}
         if self.basic_auth:
             headers["Authorization"] = self.basic_auth
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        client = _client()
+        if True:
             r = await client.post(
                 f"{self.api_root}/users/login",
                 headers=headers,
@@ -167,6 +215,8 @@ class EasyShellAPI:
           query 直接明文、不带 X-Enc-* 头、响应不加密。
         """
         await self.ensure_public_key()
+        # token 失效就用配置的账号密码自动重登（2026-11 用户要求：MCP 失效要能自愈）
+        await self.ensure_auth()
         method = method.upper()
         url = f"{self.api_root}/{path.lstrip('/')}"
         headers = self._auth_headers()
@@ -200,8 +250,15 @@ class EasyShellAPI:
                 headers["X-Enc-Params"] = self._encrypt_query_params(aes_key, params)
                 params = None
 
-        async with httpx.AsyncClient(timeout=timeout or self.timeout) as client:
+        client = _client()
+        if True:
             r = await client.request(method, url, headers=headers, json=content, params=params)
+            if r.status_code == 401 and (self.username and self.password):
+                # token 过期：用账号密码重登一次再重放（MCP 自愈，不需要人工换 token）
+                await self.refresh_auth()
+                retry_headers = dict(headers)
+                retry_headers.update(self._auth_headers())
+                r = await client.request(method, url, headers=retry_headers, json=content, params=params)
             if r.status_code >= 400 and aes_key is not None:
                 # 服务端错误响应体同样走 crw 加密（envelope），先尝试解密出明文错误再返回，
                 # 便于调用方展示 error 文案（如截屏 502/503/504）。
@@ -333,6 +390,16 @@ def _is_binary_download_post(path: str) -> bool:
 
 def client_from_env() -> EasyShellAPI:
     base = os.environ.get("EASYSHELL_URL", "http://127.0.0.1:8080")
-    token = os.environ.get("EASYSHELL_TOKEN")
+    token = os.environ.get("EASYSHELL_TOKEN") or None
     basic = os.environ.get("EASYSHELL_BASICAUTH")
-    return EasyShellAPI(base, token=token, basic_auth=basic)
+    user = os.environ.get("EASYSHELL_USERNAME")
+    pwd = os.environ.get("EASYSHELL_PASSWORD")
+    if basic and not (user and pwd):
+        # 从 Basic 头反解出账号密码，保证「token 失效可自动重登」
+        import base64 as _b64
+        try:
+            raw = _b64.b64decode(basic.split(None, 1)[1]).decode("utf-8")
+            user, _, pwd = raw.partition(":")
+        except Exception:
+            pass
+    return EasyShellAPI(base, token=token, basic_auth=basic, username=user, password=pwd)

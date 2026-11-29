@@ -229,7 +229,13 @@ async def easyshell_server_info() -> str:
 
     listener_count = 0
     if _ok(listeners):
-        listener_count = len(listeners.get("data") or [])
+        # /listener/list 返回 {list: [...], running, stopped, total}；
+        # 旧写法 len(dict) 恒等于 4，于是永远显示「监听器: 4」，与真实数量无关。
+        _ldata = listeners.get("data") or {}
+        if isinstance(_ldata, dict):
+            listener_count = len(_ldata.get("list") or [])
+        elif isinstance(_ldata, list):
+            listener_count = len(_ldata)
 
     rt = runtime.get("data") or {}
     lines = [
