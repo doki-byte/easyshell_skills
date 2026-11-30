@@ -77,8 +77,8 @@ DSH 的 MCP 不读 `mcp.json`，而是读 profile 的 patch 层，所以别的�
       config:
         serverName: easyshell
         transport: stdio
-        command: 'E:\Python\Python313\python.exe'
-        args: ['E:/.../easyshell-mcp/server.py']
+        command: 'python'                     # 或 'py' / 你的解释器绝对路径
+        args: ['<安装目录>/easyshell-mcp/server.py']
         env: { EASYSHELL_URL: '...', EASYSHELL_TOKEN: '...' }
 ```
 

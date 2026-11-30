@@ -272,7 +272,8 @@ async def main():
         return
     cmd = sys.argv[1]
     if cmd == "login":
-        tok = await api.login("muhan", "muhan")
+        tok = await api.login(os.environ.get("EASYSHELL_USERNAME", "admin"),
+                              os.environ.get("EASYSHELL_PASSWORD", "admin"))
         print("TOKEN=" + tok)
         return
     if cmd == "clients":

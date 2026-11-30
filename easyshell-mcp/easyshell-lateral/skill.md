@@ -35,7 +35,7 @@ fscan 之类），就别用 exec_cmd 拼一长串命令 —— 内存执行不�
 
 ```python
 # ✅ Windows 正斜杠
-path = 'C:/Users/Administrator/result.txt'
+path = 'C:/Users/[USER]/result.txt'
 # ❌ 反斜杠在 Python 字符串里易转义
 ```
 
