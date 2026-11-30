@@ -197,8 +197,7 @@ easyshell-package/
 │   ├── server.py
 │   ├── easyshell_api.py
 │   ├── easyshell_config.py      # 多平台一键配置（含 DSH patch 层）
-│   ├── pentest_common.py        # 脚本公共 API
-│   ├── pentest/                 # 一次性渗透脚本（74 个）
+│   ├── pentest_common.py        # 脚本公共 API（TARGET_HOME/target_path 等）
 │   ├── tests/                   # 离线回归（DSH patch、gophish 工具）
 │   ├── easyshell-mcp/           # MCP 工具与 API 映射 skill
 │   ├── easyshell-real/
@@ -212,14 +211,19 @@ easyshell-package/
 
 ---
 
-## 一次性渗透脚本
+## 自写脚本
 
-```powershell
-set EASYSHELL_UID=<植入体uid>
-python pentest\_run_fscan.py
+历史一次性渗透脚本已从包内移除（避免把实战目标与凭据带进仓库）。写新脚本时：
+
+```python
+from pentest_common import exec_cmd, read_file, target_path, TARGET_HOME
+
+exec_cmd(uid, 'cmd /c "whoami & ipconfig"')
+read_file(uid, target_path("Desktop", "note.txt"))   # 默认 C:/Users/Administrator，可被
+                                                     # EASYSHELL_TARGET_HOME 覆盖
 ```
 
-脚本从 `config` 或环境变量读凭据。日常操作优先用 MCP 工具。
+凭据从 `config` 或环境变量读，日常操作优先用 MCP 工具。
 
 ---
 

