@@ -260,7 +260,7 @@ MCP (server.py)
 | 上传/命令「已下发」但目标无文件 | 旧版 `list_clients` 只展示 UID 前 12 位，误用截断 UID 会导致 `SendCommandBytes: 无可用传输层` | 使用 **完整 32 位 UID**；或调用 `easyshell_get_client`；新版 MCP 支持 UID 前缀自动解析 |
 | `upload_status` 全显示 `?` | JSON 字段为 `fileName`/`uploadPart`/`status`，非 PascalCase | 已修复；应看到 `done` / `dispatching` / `error` |
 | `upload_file` 立即返回成功 | API 只表示「入队」，植入体接收需轮询 | 新版 MCP 会等到 `status=done` 或报错再返回 |
-| `remote_path` 写目录 | 参数名为路径但需 **含文件名** | `C:/Users/Muhan/Desktop/6f7a.jpg`，不是只写 `Desktop/` |
+| `remote_path` 写目录 | 参数名为路径但需 **含文件名** | `C:/Users/[USER]/Desktop/6f7a.jpg`，不是只写 `Desktop/` |
 | `list_dir` 误报空目录 | API 返回 `entries` 数组，旧 MCP 只读 `items`/`children` | 已修复；应能列出 Desktop 下文件 |
 | `screen_capture` 超时/无回包 | 慢 Beacon（http/dns sleep 大）或植入体离线 | 先 `easyshell_set_sleep(uid, 3)`，`timeout` 拉大到 300；离线会明确报错 |
 | `screen_capture` 返回非图像 | Windows 宿主无桌面会话 / GDI 截屏失败 | 看 Shell 中 `!Error`；服务端只收有效 Base64 图像 |
@@ -270,11 +270,11 @@ MCP (server.py)
 ```python
 easyshell_list_clients()          # 取完整 UID
 easyshell_upload_file(
-    uid="8467e2e328fda321edd5a5525dda6bcf",
-    local_path=r"C:\Users\doki\Desktop\file.jpg",
-    remote_path="C:/Users/Muhan/Desktop/file.jpg",
+    uid="[UID]",
+    local_path=r"[LOCAL_PATH]\file.jpg",
+    remote_path="C:/Users/[USER]/Desktop/file.jpg",
 )
-easyshell_list_dir(uid, "C:/Users/Muhan/Desktop")  # 验证
+easyshell_list_dir(uid, "C:/Users/[USER]/Desktop")  # 验证
 ```
 
 ## 快速场景
