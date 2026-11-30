@@ -199,6 +199,7 @@ easyshell-package/
 │   ├── easyshell_config.py      # 多平台一键配置（含 DSH patch 层）
 │   ├── pentest_common.py        # 脚本公共 API
 │   ├── pentest/                 # 一次性渗透脚本（74 个）
+│   ├── tests/                   # 离线回归（DSH patch、gophish 工具）
 │   ├── easyshell-mcp/           # MCP 工具与 API 映射 skill
 │   ├── easyshell-real/
 │   ├── easyshell-lateral/
@@ -236,7 +237,9 @@ python pentest\_run_fscan.py
 
 ## 邮件钓鱼（Gophish）
 
-Web 顶栏 **邮件钓鱼**（需系统设置开启 `gophish_enabled`）：
+两套入口，同一套内嵌 Gophish 与数据库：
+
+**① Web 顶栏「邮件钓鱼」**（需系统设置 `gophish_enabled=true`）
 
 ```
 1. 配置 SMTP 发送配置 → 发送测试邮件
@@ -245,6 +248,28 @@ Web 顶栏 **邮件钓鱼**（需系统设置开启 `gophish_enabled`）：
 4. 创建活动 → 查看打开/点击/提交凭据
 5. 植入体上线后 → @easyshell-real 做后渗透
 ```
+
+**② MCP 全流程（14 个工具，不点 Web 也能打完）**
+
+| 工具 | 用途 |
+|------|------|
+| `gophish_status` / `gophish_dashboard` | 模块 enabled/ready、总量统计 |
+| `gophish_list` / `create` / `update` / `delete` / `batch_delete` | SMTP、用户组、模板、落地页、活动 CRUD |
+| `gophish_campaign_results` / `campaign_control` | 结果与捕获凭据、归档、重投失败 |
+| `gophish_send_test_email` | 取 SMTP（含解密密码）+ 模板发测试信 |
+| `gophish_import_group` / `import_site` / `import_email` | CSV 建组、克隆站点、EML 转模板 |
+| `gophish_build_attachment` | 生成载荷 ZIP 附件 |
+
+```
+gophish_status → create("smtp",…) → send_test_email(1,"me@x.com")
+→ import_group(csv,"财务部") → create("templates",…) → create("pages",…)
+→ create("campaigns", {"template":{"name":…},"smtp":{"name":…},"groups":[{"name":…}],"url":…})
+→ campaign_results(1) → campaign_control("complete",1)
+```
+
+- 工具内部走 `/prod-api/api/gophish/api/*` 白名单代理，**明文 JSON**（`gophish/` 前缀跳过 AES 封装），只靠 JWT
+- 集合接口带尾斜杠（`/api/smtp/`），单对象 `/api/smtp/{id}`；`campaign` 用 **name** 引用 template/page/smtp/groups
+- 离线回归（假 TeamServer，不需要真服务）：`python easyshell-mcp\tests\test_gophish_tools_offline.py`
 
 详细 SOP：`easyshell-mcp/easyshell-phishing/skill.md`
 
