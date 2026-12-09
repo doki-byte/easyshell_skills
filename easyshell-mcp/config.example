@@ -1,13 +1,29 @@
 {
+  "base_url": "http://127.0.0.1:8080",
+  "token": "<运行 easyshell_config.py 后自动填入>",
+  "username": "",
+  "password": "",
+  "timeout": 60,
+
   "EASYSHELL_URL": "http://127.0.0.1:8080",
-  "EASYSHELL_TOKEN": "<运行 easyshell_config.py 后自动填入>",
-  "EASYSHELL_BASICAUTH": "",
+  "EASYSHELL_TOKEN": "<同上；旧键只为向后兼容，新安装请只填 base_url / token>",
+  "EASYSHELL_BASICAUTH": "Basic <可选：用户名:密码 的 base64>",
+
+  "webshell": {
+    "rpc_path": "/prod-api/api/webshell/rpc",
+    "meta_path": "/prod-api/api/webshell/meta",
+    "auth": "与 EasyShell 同一个 JWT（Authorization2: Bearer ...），不再有 rpc_url / Basic / WebLogin",
+    "allowlist": "easyshell_server/internal/morelian/backend/api/web_rpc_allowlist.go（178 个方法）",
+    "legacy_keys_accepted": ["MORELIAN_URL", "MORELIAN_USERNAME", "MORELIAN_PASSWORD", "MORELIAN_BASICAUTH", "MORELIAN_TIMEOUT"],
+    "legacy_keys_ignored": ["MORELIAN_RPC_PATH", "MORELIAN_META_PATH"]
+  },
+
   "default_uid": "",
   "clients_online": 0,
   "created": "",
   "setup_method": "easyshell_config.py",
-  "supported_targets": ["cursor", "claude", "claude-settings", "claude-mcp", "codex", "project-cursor", "project-codex"],
-  "note": "复制为 config（含真实 Token，勿提交 git）。推荐: python easyshell_config.py --reinstall",
+  "supported_targets": ["cursor", "claude", "claude-settings", "claude-mcp", "codex", "dsh", "project-cursor", "project-codex", "webshell"],
+  "note": "复制为 config（含真实 Token，勿提交 git）。推荐: python easyshell_config.py --reinstall。WebShell 工具与 easyshell_* 在同一个 MCP server 里，只认 base_url + token（或账号密码）。",
   "mcpServers": {
     "easyshell": {
       "command": "python",

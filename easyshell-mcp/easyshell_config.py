@@ -62,6 +62,19 @@ ALL_TARGETS = (
     "project-codex",
 )
 
+# ---------------------------------------------------------------- WebShell 合并
+# MoreLian 已内嵌进 easyshell_server，WebShell 工具（webshell_*）与 easyshell_* 在**同一个
+# MCP server** 里，因此这里不再写第二条 MCP 条目，只做两件事：
+#   1) 写入/刷新时清掉遗留的 `morelian` 条目（旧的两套 MCP 收敛成一套）；
+#   2) `--target webshell` 作为别名，等价于给各平台装上这唯一一个 server。
+WEBSHELL_TARGET_ALIAS = "webshell"
+WEBSHELL_TARGET_EXPANSION = ("cursor", "claude", "claude-settings", "claude-mcp", "codex", "dsh")
+WEBSHELL_RPC_PATH = "/prod-api/api/webshell/rpc"
+WEBSHELL_META_PATH = "/prod-api/api/webshell/meta"
+# 旧 morelian MCP 的 server 名（JSON 配置里的键）与 DSH patch 行 id。
+LEGACY_MCP_NAMES = ("morelian",)
+LEGACY_DSH_ROW_IDS = ("mcp-morelian",)
+
 
 def banner():
     print("""
@@ -160,9 +173,15 @@ def _merge_json_mcp(path: Path, entry: dict) -> bool:
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
     servers = data.setdefault("mcpServers", {})
+    # 合并后只保留一个 MCP：旧的 morelian 条目（独立 RPC 地址/Basic/WebLogin）在这里被收编。
+    dropped = [n for n in LEGACY_MCP_NAMES if n in servers]
+    for name in dropped:
+        del servers[name]
     servers[MCP_NAME] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if dropped:
+        print(f"  ✓ 已合并旧 MCP 条目 {', '.join(dropped)} → {MCP_NAME}（同文件只留一个 server）")
     print(f"  ✓ 已写入 {path}")
     return True
 
@@ -172,12 +191,14 @@ def _remove_json_mcp(path: Path) -> bool:
         return False
     data = json.loads(path.read_text(encoding="utf-8"))
     servers = data.get("mcpServers", {})
-    if MCP_NAME not in servers:
+    removed = [n for n in (MCP_NAME, *LEGACY_MCP_NAMES) if n in servers]
+    if not removed:
         return False
-    del servers[MCP_NAME]
+    for name in removed:
+        del servers[name]
     data["mcpServers"] = servers
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"  ✓ 已从 {path} 移除 {MCP_NAME}")
+    print(f"  ✓ 已从 {path} 移除 {', '.join(removed)}")
     return True
 
 
@@ -217,9 +238,27 @@ def register_claude_projects(base_url: str, token: str, basic: str | None) -> bo
 
 
 def _strip_codex_easyshell(text: str) -> str:
-    text = re.sub(r"\n\[mcp_servers\.easyshell\][^\[]*", "", text, flags=re.DOTALL)
-    text = re.sub(r"\n\[mcp_servers\.easyshell\.env\][^\[]*", "", text, flags=re.DOTALL)
-    return text.rstrip() + "\n"
+    """删掉 easyshell（以及遗留 morelian）的 TOML 段：合并后只留一个 server。
+
+    按段（`[header]` + 其后的 key/value 行）逐行处理，不用正则吞到下一个 `[` ——
+    `args = ["a"]` 里本来就有 `[`，正则会把半截配置留在文件里。
+    """
+    drop = set()
+    for name in (MCP_NAME, *LEGACY_MCP_NAMES):
+        drop.add(f"mcp_servers.{name}")
+        drop.add(f"mcp_servers.{name}.env")
+    out: list[str] = []
+    skipping = False
+    for line in text.splitlines():
+        header = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+        if header:
+            skipping = header.group(1).strip() in drop
+            if not skipping:
+                out.append(line)
+            continue
+        if not skipping:
+            out.append(line)
+    return "\n".join(out).rstrip() + "\n"
 
 
 def register_codex(base_url: str, token: str, basic: str | None) -> bool:
@@ -346,14 +385,18 @@ def _dsh_patch_has_entries(text: str) -> bool:
     return False
 
 
-def _strip_dsh_patch(text: str) -> str:
-    """删掉 mcp-easyshell 行（含其缩进子块），保留文件里其它 patch 行。"""
-    pattern = re.compile(r"^(\s*)-\s*id:\s*[\"']?" + re.escape(DSH_ROW_ID) + r"[\"']?\s*$")
+def _strip_dsh_patch(text: str, row_ids: tuple[str, ...] = (DSH_ROW_ID,)) -> str:
+    """删掉指定 id 的 patch 行（含其缩进子块），保留文件里其它 patch 行。"""
     lines = text.splitlines()
     out: list[str] = []
     i = 0
     while i < len(lines):
-        m = pattern.match(lines[i])
+        m = None
+        for rid in row_ids:
+            pattern = re.compile(r"^(\s*)-\s*id:\s*[\"']?" + re.escape(rid) + r"[\"']?\s*$")
+            m = pattern.match(lines[i])
+            if m:
+                break
         if not m:
             out.append(lines[i])
             i += 1
@@ -408,7 +451,7 @@ def register_dsh(base_url: str, token: str, basic: str | None, home: Path | None
         return False
     path = dsh_patch_path(home)
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    kept = _prune_empty_inserts(_strip_dsh_patch(existing))
+    kept = _prune_empty_inserts(_strip_dsh_patch(existing, (DSH_ROW_ID, *LEGACY_DSH_ROW_IDS)))
     # 丢掉本工具自己写的注释与占位符，重装时才不会越写越长
     lines = [
         ln for ln in kept.splitlines()
@@ -438,7 +481,7 @@ def unregister_dsh(home: Path | None = None) -> bool:
     changed = False
     if path.exists():
         text = path.read_text(encoding="utf-8")
-        stripped = _prune_empty_inserts(_strip_dsh_patch(text))
+        stripped = _prune_empty_inserts(_strip_dsh_patch(text, (DSH_ROW_ID, *LEGACY_DSH_ROW_IDS)))
         if stripped != text:
             path.write_text(_dsh_patch_render(stripped), encoding="utf-8")
             print(f"  ✓ 已从 {path} 移除 {DSH_ROW_ID}")
@@ -624,20 +667,36 @@ def load_local_config() -> dict | None:
 
 
 def save_local_config(base_url: str, token: str, basic: str | None, *, clients_online: int = 0, default_uid: str = "") -> Path:
+    """写本机 config：新键（base_url/token/timeout）为准，旧 EASYSHELL_* 键保留给老读者。"""
     config_path = _script_dir / "config"
     env = mcp_env_block(base_url, token, basic)
     payload = {
+        # ---- 新键（唯一入口：地址 + 令牌 / 或账号密码）
+        "base_url": base_url.rstrip("/"),
+        "token": token,
+        "username": "",
+        "password": "",
+        "timeout": 60,
+        # ---- 旧键：只做向后兼容（旧版 server.py / 旧脚本仍读它们）
         **env,
         "clients_online": clients_online,
         "default_uid": default_uid,
         "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "setup_method": "easyshell_config.py",
-        "supported_targets": list(ALL_TARGETS),
+        "supported_targets": [*ALL_TARGETS, WEBSHELL_TARGET_ALIAS],
+        "webshell": {
+            "rpc_path": WEBSHELL_RPC_PATH,
+            "meta_path": WEBSHELL_META_PATH,
+            "auth": "与 EasyShell 同一 JWT（Authorization2: Bearer ...），无 rpc_url/Basic/WebLogin",
+            "allowlist": "easyshell_server/internal/morelian/backend/api/web_rpc_allowlist.go（178 个方法）",
+            "legacy_keys_accepted": ["MORELIAN_URL", "MORELIAN_USERNAME", "MORELIAN_PASSWORD", "MORELIAN_BASICAUTH", "MORELIAN_TIMEOUT"],
+            "legacy_keys_ignored": ["MORELIAN_RPC_PATH", "MORELIAN_META_PATH"],
+        },
         "note": "含真实 Token，勿提交 git。重装: python easyshell_config.py --reinstall",
         "mcpServers": {MCP_NAME: mcp_json_entry(base_url, token, basic)},
     }
     config_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"  ✓ 已写入 {config_path}")
+    print(f"  ✓ 已写入 {config_path}（base_url + token 两个入口；WebShell 复用同一个 server）")
     return config_path
 
 
@@ -747,9 +806,31 @@ async def test_api(api: EasyShellAPI) -> None:
 
 
 def parse_targets(raw: str | None) -> list[str]:
+    """解析 --target：支持 webshell 别名（= 各平台都装这唯一一个 server）。"""
     if not raw or raw == "all":
         return list(ALL_TARGETS)
-    return [t.strip() for t in raw.split(",") if t.strip()]
+    out: list[str] = []
+    for item in raw.split(","):
+        name = item.strip()
+        if not name:
+            continue
+        if name == WEBSHELL_TARGET_ALIAS:
+            out.extend(t for t in WEBSHELL_TARGET_EXPANSION if t not in out)
+            continue
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def config_get(cfg: dict | None, *names: str) -> str:
+    """从 config 里按新键 → 旧键的顺序取值（base_url / token / username / password / basic_auth）。"""
+    if not cfg:
+        return ""
+    for name in names:
+        value = str(cfg.get(name) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def resolve_dsh_home(args) -> Path | None:
@@ -775,10 +856,10 @@ async def main_async(args):
     targets = parse_targets(args.target)
     reuse = load_local_config() if (args.from_config or getattr(args, "reuse_token", False)) else None
 
-    if reuse and reuse.get("EASYSHELL_TOKEN"):
-        base_url = args.url or reuse.get("EASYSHELL_URL") or "http://127.0.0.1:8080"
-        token = reuse["EASYSHELL_TOKEN"]
-        basic = reuse.get("EASYSHELL_BASICAUTH")
+    if reuse and config_get(reuse, "token", "EASYSHELL_TOKEN"):
+        base_url = args.url or config_get(reuse, "base_url", "EASYSHELL_URL", "MORELIAN_URL") or "http://127.0.0.1:8080"
+        token = config_get(reuse, "token", "EASYSHELL_TOKEN")
+        basic = config_get(reuse, "EASYSHELL_BASICAUTH", "basic_auth", "MORELIAN_BASICAUTH") or None
         api = None
         print(f"\n  ℹ 复用已保存凭据 {_script_dir / 'config'}（未登录，Token 过期请重跑不带 --from-config）")
     else:
@@ -836,9 +917,10 @@ async def main_async(args):
     print()
     print("  已支持平台: Cursor / Claude Code / Codex / DSH")
     print("  Cursor: 设置 → MCP → 重启")
-    print("  Claude: 重启后 /mcp 检查 easyshell_* 工具")
+    print("  Claude: 重启后 /mcp 检查 easyshell_* 与 webshell_* 工具")
     print("  Codex: 重启 CLI 或 /mcp 检查")
-    print("  DSH: 工具名 mcp__easyshell__easyshell_*，live profile 免重启")
+    print("  DSH: 工具名 mcp__easyshell__easyshell_* / mcp__easyshell__webshell_*，live profile 免重启")
+    print(f"  WebShell: 与 easyshell_* 同一个 server，端点 {WEBSHELL_RPC_PATH}（免 AES 信封，同一 JWT）")
     print("  Skills: python easyshell_config.py --install-skills")
     return
 
@@ -858,7 +940,8 @@ def main():
     parser.add_argument("--username", help="用户名")
     parser.add_argument("--password", help="密码")
     parser.add_argument("--basic", action="store_true", help="登录时附带 HTTP Basic")
-    parser.add_argument("--target", default=None, help=f"写入目标: all 或逗号分隔 {','.join(ALL_TARGETS)}")
+    parser.add_argument("--target", default=None,
+                        help=f"写入目标: all / webshell（=各平台装同一个 server）或逗号分隔 {','.join(ALL_TARGETS)}")
     parser.add_argument("--write-project", action="store_true", help="写入项目级与全部平台（同 --target all）")
     parser.add_argument("--write-all", action="store_true", help="写入全部平台")
     parser.add_argument("--reinstall", action="store_true", help="卸载后重装全部平台")
