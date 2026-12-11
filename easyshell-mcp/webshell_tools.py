@@ -138,6 +138,25 @@ def _human_size(size: Any) -> str:
     return f"{n:.1f}GB"
 
 
+# Node.js 载荷（引擎 NodeDynamicPayload）：产物是单文件 .js，默认加密器 NODE_AES_BASE64。
+# 这里只补默认值并原样透传 payload 名，不对其它载荷做任何改写（PHP/Java/ASP 行为不变）。
+NODE_PAYLOAD_NAME = "NodeDynamicPayload"
+NODE_DEFAULT_CRYPTION = "NODE_AES_BASE64"
+
+
+def _is_node_payload(payload: Any) -> bool:
+    """载荷名是否属于 Node 族（大小写不敏感；兼容 'node' 简写）。"""
+    return "node" in str(payload or "").strip().lower()
+
+
+def _apply_payload_defaults(form: dict[str, Any]) -> dict[str, Any]:
+    """按载荷补全缺省字段：Node 未填加密器时用 NODE_AES_BASE64；其它载荷原样返回。"""
+    out = dict(form)
+    if _is_node_payload(out.get("payload")) and not str(out.get("cryption") or "").strip():
+        out["cryption"] = NODE_DEFAULT_CRYPTION
+    return out
+
+
 def _pick_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -233,6 +252,9 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
                 headers、reqLeft、reqRight、reqLRMode、connTimeout、readTimeout、proxyType/Host/Port、
                 remark、note、groupId、headerGateName/Value、jspWsNamespace、jspLoaderSuffix、
                 jspObfuscation、loaderProfile、c2Profile。`id` 留空=新建。
+                Node 目标示例：{"url":"http://127.0.0.1:41888/","password":"p","secretKey":"k",
+                "payload":"NodeDynamicPayload","cryption":"NODE_AES_BASE64"}。
+                payload 为 NodeDynamicPayload 时 cryption 可留空，自动补 NODE_AES_BASE64。
 
         Returns:
             新建目标的 id，以及立即可用的连通性测试命令。
@@ -240,7 +262,7 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
         api = _get_api()
         if not isinstance(form, dict) or not form:
             return "form 不能为空（至少要有 url / password / payload / cryption）"
-        payload = dict(form)
+        payload = _apply_payload_defaults(form)
         payload["id"] = str(payload.get("id") or "")
         try:
             new_id = await api.rpc("SaveShell", payload)
@@ -274,6 +296,7 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
         merged = {k: v for k, v in current.items() if v not in (None, "")}
         merged.update(form)
         merged["id"] = shell_id
+        merged = _apply_payload_defaults(merged)
         try:
             await api.rpc("SaveShell", merged)
         except WebShellError as exc:
@@ -865,8 +888,11 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
         """生成服务端载荷（loader）并存到 MCP 本机（RPC: PayloadLoaderDownloadFromForm(form)）。
 
         Args:
-            payload: 载荷名（webshell_rpc('GetPayloadNames')）
-            cryption: 加密器名（webshell_rpc('GetCryptionNames', ['<payload>'])）
+            payload: 载荷名（webshell_rpc('GetPayloadNames')），如 PhpDynamicPayload /
+                JavaDynamicPayload / CShapDynamicPayload / AspDynamicPayload /
+                NodeDynamicPayload（产物是 .js，按 Node 服务端形态：node shell.js 41888）
+            cryption: 加密器名（webshell_rpc('GetCryptionNames', ['<payload>'])）；
+                Node 载荷可用 NODE_AES_BASE64 / NODE_XOR_BASE64，留空自动补 NODE_AES_BASE64
             password: 连接密码
             url: 目标 shell 的 URL（表单必填，用于内嵌回连地址）
             secret_key: 密钥（部分加密器需要）
@@ -882,15 +908,22 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
             落盘路径、字节数与服务端建议文件名。
         """
         api = _get_api()
-        if not (payload or "").strip() or not (cryption or "").strip():
-            return "payload 与 cryption 都不能为空"
+        payload_name = (payload or "").strip()
+        cryp = (cryption or "").strip()
+        if not payload_name:
+            return "payload 不能为空"
+        if not cryp:
+            # Node 载荷允许省略 cryption（默认 AES），其余载荷仍要求显式指定。
+            if not _is_node_payload(payload_name):
+                return "cryption 不能为空"
+            cryp = NODE_DEFAULT_CRYPTION
         form: dict[str, Any] = {
             "id": "",
             "url": (url or "").strip(),
             "password": password or "",
             "secretKey": secret_key or "",
-            "payload": payload.strip(),
-            "cryption": cryption.strip(),
+            "payload": payload_name,
+            "cryption": cryp,
             "encoding": (encoding or "").strip(),
         }
         for key, value in (
@@ -912,7 +945,7 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
             raw = base64.b64decode(b64)
         except ValueError as exc:
             return f"loader Base64 解码失败: {exc}"
-        name = str(dl.get("fileName") or f"loader_{payload.strip()}.bin")
+        name = str(dl.get("fileName") or f"loader_{payload_name}.bin")
         dest = Path(output_path).expanduser() if (output_path or "").strip() else (
             Path.cwd() / "webshell_payloads" / Path(name).name
         )
@@ -924,7 +957,7 @@ def register_webshell_tools(mcp, *, api_factory=None) -> None:
         lines = [
             f"载荷已生成: {dest}",
             f"  字节数: {len(raw)}  服务端建议名: {name}",
-            f"  载荷/加密器: {payload} / {cryption}",
+            f"  载荷/加密器: {payload_name} / {cryp}",
         ]
         if save_on_console:
             try:

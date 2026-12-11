@@ -466,6 +466,72 @@ def main() -> int:
 
     print()
     print("=" * 78)
+    print("9) Node 载荷（NodeDynamicPayload）：payload 名透传 + 默认加密器")
+    print("=" * 78)
+
+    import tempfile as _tempfile
+
+    import base64 as _b64
+
+    class FakeShellAPI:
+        """只实现 rpc()：记录 (method, args, kwargs)，按方法返回预设值。"""
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, tuple, dict]] = []
+
+        async def rpc(self, method: str, *args, **kwargs):
+            self.calls.append((method, args, kwargs))
+            if method == "PayloadLoaderDownloadFromForm":
+                return {
+                    "fileName": "abc_nodedynamicpayload_node_aes_base64.js",
+                    "contentBase64": _b64.b64encode(b"#!/usr/bin/env node\n").decode(),
+                }
+            if method == "SaveShell":
+                return "node-shell-id"
+            if method == "GeneratePayloadLoaderByForm":
+                return "loaders/abc_nodedynamicpayload_node_aes_base64.js"
+            return None
+
+    fake = FakeShellAPI()
+    saved_tools_api = webshell_tools._api
+    webshell_tools._api = fake
+    tool_fn = server.mcp._tool_manager._tools["webshell_generate_loader"].fn
+    add_fn = server.mcp._tool_manager._tools["webshell_add_target"].fn
+    try:
+        with _tempfile.TemporaryDirectory() as tmp:
+            out = asyncio.run(tool_fn(
+                payload="NodeDynamicPayload", cryption="", password="p",
+                url="http://127.0.0.1:41888/", secret_key="k",
+                output_path=str(Path(tmp) / "shell.js"),
+            ))
+            print(f"  ---- webshell_generate_loader 输出 ----\n  {out.replace(chr(10), chr(10) + '  ')}")
+            method, args, _ = fake.calls[0]
+            form = args[0] if args else {}
+            check("走 PayloadLoaderDownloadFromForm", method == "PayloadLoaderDownloadFromForm")
+            check("payload 名原样透传", form.get("payload") == "NodeDynamicPayload",
+                  repr(form.get("payload")))
+            check("Node 未填 cryption 时补 NODE_AES_BASE64", form.get("cryption") == "NODE_AES_BASE64",
+                  repr(form.get("cryption")))
+            check("产物按 output_path 落盘", (Path(tmp) / "shell.js").exists())
+
+        fake.calls.clear()
+        out2 = asyncio.run(add_fn({"url": "http://127.0.0.1:41888/", "password": "p", "secretKey": "k",
+                                   "payload": "NodeDynamicPayload", "cryption": "",
+                                   "encoding": "UTF-8"}))
+        print(f"  ---- webshell_add_target 输出 ----\n  {out2.replace(chr(10), chr(10) + '  ')}")
+        method2, args2, _ = fake.calls[0]
+        saved_form = args2[0] if args2 else {}
+        check("走 SaveShell", method2 == "SaveShell")
+        check("SaveShell 里 payload 名原样透传", saved_form.get("payload") == "NodeDynamicPayload",
+              repr(saved_form.get("payload")))
+        check("SaveShell 里 cryption 补默认值", saved_form.get("cryption") == "NODE_AES_BASE64",
+              repr(saved_form.get("cryption")))
+        check("返回新建目标 id", "node-shell-id" in out2)
+    finally:
+        webshell_tools._api = saved_tools_api
+
+    print()
+    print("=" * 78)
     if FAILS:
         print(f"FAILED: {len(FAILS)} 项 -> {FAILS}")
         return 1
