@@ -27,7 +27,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+
+# mcp SDK 1.x（FastMCP）与 2.x（MCPServer，fastmcp 模块改成抛错）都从兼容层取，
+# 见 mcp_compat.py。直连 `mcp.server.fastmcp` 在 2.x 下会 ModuleNotFoundError。
+from mcp_compat import FastMCP
 
 from easyshell_api import EasyShellAPI, client_from_env
 from webshell_api import WebShellAPI
