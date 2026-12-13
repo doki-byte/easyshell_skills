@@ -1,4 +1,4 @@
-{
+﻿{
   "base_url": "http://127.0.0.1:8080",
   "token": "<运行 easyshell_config.py 后自动填入>",
   "username": "",
@@ -22,7 +22,7 @@
   "clients_online": 0,
   "created": "",
   "setup_method": "easyshell_config.py",
-  "supported_targets": ["cursor", "claude", "claude-settings", "claude-mcp", "codex", "dsh", "project-cursor", "project-codex", "webshell"],
+  "supported_targets": ["cursor", "claude", "claude-settings", "claude-mcp", "codex", "project-cursor", "project-codex", "webshell"],
   "note": "复制为 config（含真实 Token，勿提交 git）。推荐: python easyshell_config.py --reinstall。WebShell 工具与 easyshell_* 在同一个 MCP server 里，只认 base_url + token（或账号密码）。",
   "mcpServers": {
     "easyshell": {

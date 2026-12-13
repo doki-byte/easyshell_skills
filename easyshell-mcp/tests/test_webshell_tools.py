@@ -80,10 +80,11 @@ def main() -> int:
     for n in ws:
         desc = next((t.description or "" for t in tools if t.name == n), "").strip().splitlines()
         print(f"    - {n:26s} {desc[0][:52] if desc else ''}")
-    check("webshell 工具数量 = 20", len(ws) == 20, f"实际 {len(ws)}")
+    check("webshell 工具数量 = 21", len(ws) == 21, f"实际 {len(ws)}")
     check("原 easyshell 工具未被破坏", len(es) >= 76, f"实际 {len(es)}")
-    check("工具总数 = 100（含 project_overview 与 3 个 site_tunnel_*）", len(names) == 100, f"实际 {len(names)}")
+    check("工具总数 = 112（含 project_overview 与 3 个 site_tunnel_*）", len(names) == 112, f"实际 {len(names)}")
     check("project_overview 已注册", "project_overview" in names)
+    check("webshell_list_payloads（脚本类型/协议枚举）已注册", "webshell_list_payloads" in names)
     check("site_tunnel_list / start / stop 已注册",
           {"site_tunnel_list", "site_tunnel_start", "site_tunnel_stop"} <= set(names))
 
@@ -224,7 +225,8 @@ def main() -> int:
 
     targets = ec.parse_targets("webshell")
     print(f"  --target webshell 展开: {targets}")
-    check("--target webshell 覆盖四个平台", {"cursor", "claude", "codex", "dsh"} <= set(targets))
+    check("--target webshell 覆盖三家客户端", {"cursor", "claude", "codex"} <= set(targets))
+    check("已无 DSH 平台（执棋不接 DSH）", "dsh" not in targets and "dsh" not in ec.ALL_TARGETS)
 
     print()
     print("=" * 78)
@@ -490,6 +492,15 @@ def main() -> int:
                 return "node-shell-id"
             if method == "GeneratePayloadLoaderByForm":
                 return "loaders/abc_nodedynamicpayload_node_aes_base64.js"
+            if method == "GetPayloadNames":
+                return ["PhpDynamicPayload", "JavaDynamicPayload", "NodeDynamicPayload"]
+            if method == "GetCryptionNames":
+                name = args[0] if args else ""
+                return {
+                    "PhpDynamicPayload": ["PHP_XOR_BASE64", "PHP_AES_XOR_BASE64"],
+                    "JavaDynamicPayload": ["JAVA_AES_BASE64"],
+                    "NodeDynamicPayload": ["NODE_AES_BASE64", "NODE_XOR_BASE64"],
+                }.get(name, [])
             return None
 
     fake = FakeShellAPI()
@@ -527,6 +538,37 @@ def main() -> int:
         check("SaveShell 里 cryption 补默认值", saved_form.get("cryption") == "NODE_AES_BASE64",
               repr(saved_form.get("cryption")))
         check("返回新建目标 id", "node-shell-id" in out2)
+    finally:
+        webshell_tools._api = saved_tools_api
+
+    print()
+    print("=" * 78)
+    print("10) webshell_list_payloads（脚本类型 / 加密器清单）")
+    print("=" * 78)
+
+    fake2 = FakeShellAPI()
+    saved_tools_api = webshell_tools._api
+    webshell_tools._api = fake2
+    list_fn = server.mcp._tool_manager._tools["webshell_list_payloads"].fn
+    try:
+        table = asyncio.run(list_fn())
+        print(f"  ---- 总表 ----\n  {table.replace(chr(10), chr(10) + '  ')}")
+        check("总表列出 3 种脚本类型",
+              all(n in table for n in ("PhpDynamicPayload", "JavaDynamicPayload", "NodeDynamicPayload")))
+        check("总表带各类型加密器", "PHP_AES_XOR_BASE64" in table and "NODE_XOR_BASE64" in table)
+        check("总表写明密钥/编码规则", "密钥" in table and "UTF-8/GBK" in table)
+
+        fake2.calls.clear()
+        detail = asyncio.run(list_fn("JavaDynamicPayload"))
+        print(f"  ---- Java 详情 ----\n  {detail.replace(chr(10), chr(10) + '  ')}")
+        check("详情带落地扩展名与命名空间", ".jsp / .jspx" in detail and "jakarta" in detail)
+        check("详情给出生成调用模板", "webshell_generate_loader(" in detail and "JAVA_AES_BASE64" in detail)
+        check("详情查询走引擎 GetCryptionNames",
+              any(m == "GetCryptionNames" and a[:1] == ("JavaDynamicPayload",) for m, a, _ in fake2.calls),
+              str(fake2.calls))
+
+        bad = asyncio.run(list_fn("NotAPayload"))
+        check("未知类型返回可用清单", "未知脚本类型" in bad and "PhpDynamicPayload" in bad)
     finally:
         webshell_tools._api = saved_tools_api
 

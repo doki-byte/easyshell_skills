@@ -1,3 +1,6 @@
 httpx>=0.27.0
 cryptography>=42.0.0
-mcp>=1.0.0
+requests>=2.31.0
+# mcp 1.x（FastMCP）与 2.x（MCPServer）都能跑：server.py 经 mcp_compat.py 自动适配入口，
+# 不需要为了 "No module named 'mcp.server.fastmcp'" 把版本压到 mcp<2。
+mcp>=1.0.0,<3
