@@ -7,6 +7,10 @@ description: >-
 
 # easyshell-phishing: 邮件钓鱼演练标准操作
 
+> **使用边界（先读）**：EasyShell / WebShell MCP 是**后渗透 C2 管理通道**，不是 ssh / nc / telnet / curl / 浏览器 / 端口扫描器，也不是“测试目标能否连上”的连接器。
+> 只有已取得真实控制权（命令执行 / 主机权限 / 应用或数据库权限，或已连接成功的真实 WebShell）且确需后渗透时才调用；开局侦察、Web/API 请求、PWN 远端交互、常规连接先用原生工具（http_send / curl / exec / pwntools 等）。
+> 会话类工具必须使用 `easyshell_list_clients` 返回的真实在线 UID / `webshell_connect` 返回的 `session_id`；不编造 UID、不反复上线/建监听；经典单点题拿到 Flag 或判题成功即停止后渗透动作。
+
 > **核心逻辑：** 先配基础设施（SMTP + 监听）→ 建用户组 → 写模板/落地页 → 创建活动 → 看结果 → 载荷上线后切 [[easyshell-real]]
 >
 > **合规前提：** 仅在授权范围内做安全意识培训或红队演练；活动需可追溯、可披露。

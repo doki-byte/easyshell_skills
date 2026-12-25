@@ -2,17 +2,21 @@
 name: easyshell-c2
 description: >-
   执棋 默认 C2 通道 = 本机 easyshell MCP（外部 MCP 条目 easyshell，工具前缀 easyshell_*，
-  默认绑定 easyshell-package/easyshell-mcp）。需要看植入体、下发命令、开隧道、做后渗透、生成载荷或钓鱼时，
-  一律用 easyshell_* 工具；旧内置 c2_* 监听器/会话默认已下线。让目标上线一律优先监听器「一键上线」命令
+  默认绑定 easyshell-package/easyshell-mcp）。仅在已取得真实控制权后，需要看已上线植入体、下发命令、开隧道、做后渗透、
+  生成载荷或钓鱼时才用 easyshell_* 工具；它是后渗透 C2 管理通道，不是 ssh/nc/curl/扫描器或目标连通性测试工具。旧内置 c2_* 监听器/会话默认已下线。让目标上线一律优先监听器「一键上线」命令
   （直接在目标上执行，注意窗口期；不要走 Web 分发）。控制台地址、账号密码与 token 由
   「系统设置 → C2 设置」维护，AI 不修改该配置。
   Use when the task needs C2 operations (sessions, command execution, tunnels, payloads, phishing)
-  in 执棋: call the easyshell_* MCP tools bound by default.
+  in 执棋 only after a real foothold is confirmed: call the easyshell_* MCP tools bound by default.
 metadata:
   tags: [C2, easyshell, MCP, 默认通道, 后渗透]
 ---
 
 # EasyShell C2（默认通道：easyshell MCP）
+
+> **使用边界（先读）**：EasyShell / WebShell MCP 是**后渗透 C2 管理通道**，不是 ssh / nc / telnet / curl / 浏览器 / 端口扫描器，也不是“测试目标能否连上”的连接器。
+> 只有已取得真实控制权（命令执行 / 主机权限 / 应用或数据库权限，或已连接成功的真实 WebShell）且确需后渗透时才调用；开局侦察、Web/API 请求、PWN 远端交互、常规连接先用原生工具（http_send / curl / exec / pwntools 等）。
+> 会话类工具必须使用 `easyshell_list_clients` 返回的真实在线 UID / `webshell_connect` 返回的 `session_id`；不编造 UID、不反复上线/建监听；经典单点题拿到 Flag 或判题成功即停止后渗透动作。
 
 执棋 的 C2 能力由本机 easyshell MCP 提供：平台启动时自动把
 `easyshell-package/easyshell-mcp/server.py` 登记为外部 MCP（stdio），
@@ -63,7 +67,7 @@ metadata:
 
 1. `easyshell_cascade_plan(parent_uid=跳板机, child_host=子机IP)` —— 先只读预检；
    它会说清父机、中继网卡、可用监听器、桥地址预览，以及**不要做**的事；
-2. `easyshell_cascade_deliver(parent_uid=跳板机, c2_listener=…, os_name=…)` —— 一条调用完成
+2. `easyshell_cascade_deliver(parent_uid=跳板机, c2_listener=…, relay_ip=父机在子机网段的IP, os_name=…)` —— 一条调用完成
    「建桥 + 开窗 + 父机反向隧道 + 给出投递命令」（控制台：监听管理 → 行内「级联投递」按钮）；
 3. 把返回的那条命令丢到**子机**的命令通道执行（webshell / RCE / cmd exec 都行），
    子机会从跳板机拉取带 `?proxy=<桥地址>` 的载荷，跑起来后经桥回连，自动落 parent/child；

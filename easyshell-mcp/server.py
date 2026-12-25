@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -40,6 +41,62 @@ from webshell_tools import register_webshell_tools
 
 mcp = FastMCP("easyshell-c2", log_level="INFO")
 logger = logging.getLogger("easyshell-mcp")
+
+# MCP 工具说明前置的「使用边界」。AI 常把 EasyShell 当 ssh / nc / curl / 扫描器之类的
+# 通用连接工具调用；这里给所有工具加一行硬口径，并对最容易被误用的工具展开说明，
+# 让模型在选工具时就能区分「后渗透 C2 固化」与「正常侦察 / 发包 / 远程交互」。
+_EASYSHELL_SCOPE_LINE = (
+    "【后渗透 C2 / WebShell 工具｜不是通用连接工具】只有已取得真实控制权或已有在线会话后才可使用；"
+    "开局侦察、Web/API 请求、PWN 远端交互、常规连接一律用原生工具。"
+)
+_EASYSHELL_SCOPE_DETAIL = (
+    "【使用边界｜先读】\n"
+    "1. 本工具属于后渗透 C2 / WebShell 管理通道，不是 ssh / nc / telnet / curl / 浏览器 / 端口扫描器的替代品，"
+    "也不是用来“测试目标能不能连上”的连接器。\n"
+    "2. 只有已通过正常漏洞链路取得真实控制权（命令执行 / 主机权限 / 应用或数据库权限，"
+    "或已提交并通过测试的真实 WebShell），且确有后渗透需要时才使用：固化会话、内存执行 / 插件、"
+    "凭据与敏感数据取证、SOCKS/TCP 隧道横向、必要截图。\n"
+    "3. 开局侦察、首轮打点、Web/API 探测、PWN 远端交互、Crypto / Reverse / 源码审计求解不要调用本组工具；"
+    "HTTP 请求用 http_send / curl，通用命令或脚本用 exec / execute-python-script，PWN 远程用 pwntools。\n"
+    "4. 会话类工具必须使用 easyshell_list_clients 返回的真实在线 UID（或 webshell_connect 返回的真实 session_id）；"
+    "没有在线会话时先通过正常入口建立控制权，不要拿主机名 / IP 当 UID，不要编造 UID，不要反复上线、建监听或重连试探。\n"
+    "5. 只操作项目 / 题目授权范围；达成目标立即停止后渗透动作，不保留无关监听 / 隧道。"
+)
+_EASYSHELL_SCOPE_DETAIL_TOOLS = {
+    "project_overview", "easyshell_server_info", "easyshell_diagnose",
+    "easyshell_list_clients", "easyshell_get_client", "easyshell_exec_cmd", "easyshell_batch_exec",
+    "easyshell_start_socks5", "easyshell_stop_socks5", "easyshell_start_stcp_tunnel",
+    "easyshell_start_http_tunnel", "easyshell_start_tcp_tunnel", "easyshell_start_backward_tunnel",
+    "easyshell_list_tunnels", "easyshell_tunnel_probe", "easyshell_tunnel_test", "easyshell_tunnel_curl",
+    "easyshell_send_http", "easyshell_forward_connect", "easyshell_list_listeners", "easyshell_add_listener",
+    "easyshell_oneclick_command", "easyshell_gen_payload", "easyshell_gen_shellcode",
+    "easyshell_start_webdelivery", "easyshell_cascade_plan", "easyshell_cascade_options",
+    "easyshell_cascade_deliver", "easyshell_cascade_bridge", "easyshell_cascade_verify",
+    "easyshell_memory_exec", "easyshell_execute_plugin", "easyshell_list_plugins",
+    "webshell_list_targets", "webshell_add_target", "webshell_test_target", "webshell_connect",
+    "webshell_exec", "webshell_start_socks", "webshell_stop_socks", "webshell_list_proxies",
+    "webshell_generate_loader",
+}
+_original_mcp_tool = mcp.tool
+
+
+def _mcp_tool_with_scope_notice(*args, **kwargs):
+    decorator = _original_mcp_tool(*args, **kwargs)
+
+    def _register(fn):
+        name = getattr(fn, "__name__", "")
+        prefix = _EASYSHELL_SCOPE_LINE
+        if name in _EASYSHELL_SCOPE_DETAIL_TOOLS:
+            prefix += "\n\n" + _EASYSHELL_SCOPE_DETAIL
+        doc = (fn.__doc__ or "").strip()
+        if not doc.startswith("【后渗透"):
+            fn.__doc__ = prefix + ("\n\n" + doc if doc else "")
+        return decorator(fn)
+
+    return _register
+
+
+mcp.tool = _mcp_tool_with_scope_notice
 
 _api: Optional[EasyShellAPI] = None
 _ws_api: Optional[WebShellAPI] = None
@@ -3923,18 +3980,21 @@ async def _stage_selftest(api, c2_port: str, stage_path: str, arch_seg: str, pro
     head = body[:4]
     if head[:2] != b"MZ" and head[:4] != b"\x7fELF" and body[0:4] != b"\xcf\xfa\xed\xfe":
         return False, f"分阶段端点回的不是 PE/ELF（头部 {head!r}，url={url}）"
-    return True, f"本机自检通过：{len(body)} bytes（{url}）"
+    return True, f"C2 端点自检通过：{len(body)} bytes（{url}；不代表父机级联网段可达）"
 
 
 async def _ensure_backward_relay(
-    api, uid: str, deliver_port: int, c2_port: str, c2_host: str, purpose: str
+    api, uid: str, relay_ip: str, deliver_port: int, c2_port: str, c2_host: str, purpose: str
 ) -> tuple[bool, str, int]:
-    """在父机上建/复用「反向隧道」：父机 0.0.0.0:<deliver_port> → TeamServer <c2_host>:<c2_port>。
+    """在父机上建/复用「反向隧道」：父机 <relay_ip>:<deliver_port> → TeamServer <c2_host>:<c2_port>。
 
     为什么用 backward 而不是 forward：方向必须由子机发起（它只能到父机），
     TeamServer 不能主动去连子机网段。
     """
-    target = f"0.0.0.0:{deliver_port}"
+    relay_ip = str(relay_ip or "").strip()
+    if not relay_ip:
+        return False, "投递中继必须绑定指定网卡 IP（例 192.168.32.52）", deliver_port
+    target = f"{relay_ip}:{deliver_port}"
     local = f"{c2_host}:{c2_port}"
 
     # 复用：同 uid 下已有 running + 同 target 的 backward 隧道就直接用（避免每次都新开 LISTEN）。
@@ -3979,8 +4039,8 @@ async def _wait_cascade_child(api, parent_uid: str, known_uids: set[str], wait_s
             if not _online_flag(c.get("Online", "")):
                 continue
             puid = str(c.get("ParentUid", "") or "").strip()
-            if puid and puid != parent_uid:
-                continue  # 别的链上来的，不算这条级联的结果
+            if puid != parent_uid:
+                continue  # 只认明确挂到本父机下的新会话
             return (
                 f"子机已上线: {str(c.get('Computer','?'))} uid={uid[:12]} "
                 f"内网 {c.get('InternalIP','?')} parent={puid[:12] or '（未标注）'}"
@@ -4103,7 +4163,7 @@ async def easyshell_cascade_plan(
         "",
         "下一步（按顺序，别换路）:",
         f"  1) easyshell_cascade_deliver(parent_uid='{p_uid[:12]}…', c2_listener='{l_listen}', "
-        f"os_name='{os_name}') —— 一条命令完成：建桥 + 开窗 + 反向中继 + 给出投递命令",
+        f"relay_ip='{relay_ip}', os_name='{os_name}') —— 一条命令完成：建桥 + 开窗 + 反向中继 + 给出投递命令",
         "  2) 把返回的投递命令丢到子机的任意命令通道（webshell / RCE / cmd exec）执行",
         "  3) easyshell_list_clients 复核：出现新会话且 ParentUid=父机 → 级联成功",
         "",
@@ -4111,7 +4171,8 @@ async def easyshell_cascade_plan(
         "  - 不要用 easyshell_add_listener 建 connect=桥地址 的「承接监听器」",
         "  - 子机到不了 TeamServer 时不要用 easyshell_oneclick_command / Web 投递",
         "  - 不要把跳板机 IP 写进 ListenAddress（那是平台侧绑定地址）",
-        f"  - 需要指定网卡时用 relay_ip；桥端口被占就换端口或让它自动顺延（当前预览: {bridge_addr or '—'}）",
+        "  - relay_ip 必须明确指定为子机所在网段上父机的网卡 IP（例 192.168.32.52），不能留空/0.0.0.0",
+        f"  - 桥端口被占就换端口或让它自动顺延（当前预览: {bridge_addr or '—'}）",
     ]
     if arch_seg:
         lines.append(f"  - 子机分阶段端点会用到 arch 段: {arch_seg}（本工具自动处理）")
@@ -4315,7 +4376,7 @@ async def easyshell_cascade_deliver(
     deliver_port: int = 18080,
     deliver_host: str = "",
     duration_seconds: int = 900,
-    wait_seconds: int = 60,
+    wait_seconds: int = 0,
     force_new_bridge: bool = False,
 ) -> str:
     """**级联投递（内网横向首选）**：一次调用完成「建桥 → 开窗 → 中继 → 投递命令」。
@@ -4336,12 +4397,12 @@ async def easyshell_cascade_deliver(
         os_name: 子机系统 windows | linux | darwin
         arch: amd64 | 386 | arm64 | arm | loong64
         child_host: 子机 IP（用于挑「与子机同 /24」的中继网卡；可留空）
-        relay_ip: 父机中继网卡 IP（多网卡/多网段时必填才准；留空按子机网段自动挑）
+        relay_ip: 父机在子机网段的网卡 IP（必填，例 192.168.32.52；不能留空或 0.0.0.0）
         bridge_port: 桥端口（父机侧监听），默认 10800；被占会自动顺延
         deliver_port: 投递中继端口（父机侧监听，子机要能访问），默认 18080
         deliver_host: 子机访问父机用的 IP（留空=桥所在网卡 IP）
         duration_seconds: 分阶段端点窗口时长，默认 900，上限 3600
-        wait_seconds: 投递后等子机上线的秒数（0=不等）
+        wait_seconds: 投递后等子机上线的秒数（默认 0：命令要先返回给调用方执行，默认等待没有意义）
         force_new_bridge: True 强制新建桥（默认复用同端口的桥）
     """
     api = _get_api()
@@ -4359,6 +4420,19 @@ async def easyshell_cascade_deliver(
         return f"客户端列表里没有 {p_uid[:12]}…；先 easyshell_list_clients 确认跳板机在线"
     if not _online_flag(parent.get("Online", "")):
         return f"父机 {p_uid[:12]}… 当前离线：级联桥建不起来（离线会话不能当跳板）"
+
+    relay_ip = str(relay_ip or "").strip()
+    if not relay_ip:
+        return (
+            "必须指定 relay_ip：父机在子机所在网段的网卡 IP（例 192.168.32.52）。"
+            "先 easyshell_cascade_options(parent_uid=…) 看候选，不能留空或使用 0.0.0.0。"
+        )
+    try:
+        _rip = ipaddress.ip_address(relay_ip)
+    except ValueError:
+        return f"relay_ip 不是合法 IP：{relay_ip}"
+    if _rip.version != 4 or _rip.is_unspecified:
+        return f"relay_ip 必须是具体 IPv4（不能是 0.0.0.0/::）：{relay_ip}"
 
     known_uids = {str(c.get("Uid", "")).strip() for c in clients}
 
@@ -4401,7 +4475,7 @@ async def easyshell_cascade_deliver(
 
     # ② 中继网卡
     auto_relay, relay_note = _pick_relay_ip(parent, child_host)
-    relay = relay_ip.strip() or auto_relay
+    relay = relay_ip
     if not relay:
         return f"父机没有可用中继 IP：{relay_note}"
     out.append(relay_note if not relay_ip.strip() else f"中继网卡 {relay}（调用方指定）")
@@ -4455,14 +4529,14 @@ async def easyshell_cascade_deliver(
     ok, test_msg = await _stage_selftest(api, c2_port, stage_path, arch_seg, bridge_addr)
     out.append(("自检: " if ok else "自检未通过: ") + test_msg)
 
-    # ⑥ 反向中继：父机 0.0.0.0:<deliver_port> → TeamServer <c2_host>:<c2_port>
+    # ⑥ 反向中继：父机 <relay_ip>:<deliver_port> → TeamServer <c2_host>:<c2_port>
     c2_local_host = _listener_local_host(chosen, api)
     relay_ok = False
     relay_msg = ""
     used_port = int(deliver_port or 18080)
     for dp in [used_port] + [p for p in _CASCADE_DELIVER_PORTS if p != used_port]:
         ok_relay, msg, _ = await _ensure_backward_relay(
-            api, p_uid, dp, c2_port, c2_local_host, f"级联投递中继 → C2:{c2_port}"
+            api, p_uid, relay, dp, c2_port, c2_local_host, f"级联投递中继 → C2:{c2_port}"
         )
         if ok_relay:
             relay_ok, relay_msg, used_port = True, msg, dp
