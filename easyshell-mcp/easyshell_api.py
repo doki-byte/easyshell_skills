@@ -293,6 +293,7 @@ class EasyShellAPI:
         file_field: str,
         file_content: bytes,
         filename: str,
+        params: Optional[dict[str, Any]] = None,
         timeout: Optional[float] = None,
     ) -> Any:
         """multipart 上传（与 Web 前端一致，跳过 AES 加密）。"""
@@ -301,7 +302,7 @@ class EasyShellAPI:
         headers = self._auth_headers()
         files = {file_field: (filename, file_content)}
         async with httpx.AsyncClient(timeout=timeout or self.timeout) as client:
-            r = await client.post(url, headers=headers, data=fields, files=files)
+            r = await client.post(url, headers=headers, params=params, data=fields, files=files)
             r.raise_for_status()
             if not r.content:
                 return {}
