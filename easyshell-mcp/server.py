@@ -1945,7 +1945,11 @@ async def easyshell_lateral_ssh(
             client.close()
     except Exception as exc:
         return f"SSH 横向执行失败: {exc}"
-    out = out.replace(secret, "<redacted>").strip()
+    # 长口令仍做脱敏；极短口令常与用户名/系统单词重合（如 lab 的 kali/admin），
+    # 全局替换会把正常命令输出破坏成不可读的 <redacted>，因此仅对足够长的口令脱敏。
+    if len(secret) >= 8:
+        out = out.replace(secret, "<redacted>")
+    out = out.strip()
     return f"横向实际执行结果（SSH）\n凭据 id={credential_id} 用户={user} 目标={target}:{port}\n{out[-6000:]}"
 
 
