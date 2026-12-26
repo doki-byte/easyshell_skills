@@ -1172,7 +1172,10 @@ async def easyshell_upload_file(uid: str, local_path: str, remote_path: str) -> 
     content = p.read_bytes()
     # uploadPath 传目录：服务端 target 归一化会在缺失文件名时补上，传完整路径同样兼容；
     # 传目录可以避开「旧服务端目录/文件名/文件名」的重复拼接。
-    parent = remote_path.rsplit("/", 1)[0] if "/" in remote_path else remote_path
+    # 同时兼容 Windows 反斜杠和 POSIX 斜杠；否则反斜杠完整路径会被当成目录名
+    # 拼成「文件/文件名」，上传任务一直等不到回执。
+    _sep = max(remote_path.rfind("/"), remote_path.rfind("\\"))
+    parent = remote_path[:_sep] if _sep > 0 else remote_path
     try:
         resp = await api.upload_multipart(
             "client/file/upload",
@@ -1213,7 +1216,8 @@ async def easyshell_delete_file(uid: str, path: str) -> str:
         path: 完整路径
     """
     api = _get_api()
-    parent = path.rsplit("/", 1)[0] if "/" in path else path
+    _sep = max(path.rfind("/"), path.rfind("\\"))
+    parent = path[:_sep] if _sep > 0 else path
     try:
         resp = await api.post(
             "client/file/batch",
