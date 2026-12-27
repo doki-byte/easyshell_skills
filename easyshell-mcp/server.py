@@ -1249,7 +1249,7 @@ async def easyshell_delete_file(uid: str, path: str) -> str:
 async def easyshell_screen_capture(
     uid: str,
     save_path: str = "",
-    quality: int = 78,
+    quality: int = 70,
     max_edge: int = 1440,
     archive: bool = True,
     timeout: int = 320,
@@ -1278,6 +1278,9 @@ async def easyshell_screen_capture(
         params["quality"] = int(quality)
     if max_edge:
         params["maxEdge"] = int(max_edge)
+    if archive:
+        # 新服务端直接归档内存中的原图；旧服务端忽略该参数，下面回退到独立归档接口。
+        params["archive"] = "true"
     try:
         resp = await api.get(
             "client/screen/capture",
@@ -1321,6 +1324,10 @@ async def easyshell_screen_capture(
         "  对话展示: 用图像查看能力打开上面的本地路径，即可在对话中查看并分析截图",
     ]
     if archive:
+        already = data.get("archived") if isinstance(data.get("archived"), dict) else None
+        if already:
+            lines.append(f"  已归档: 历史 id={already.get('id', '?')}（服务端直接归档，无二次上传）")
+            return "\n".join(lines)
         try:
             hist = await api.post("client/screen/history", json_body={
                 "uid": uid,
